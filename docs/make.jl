@@ -15,6 +15,7 @@ makedocs(
     repo = GitHub("JuliaAstro/SpectralFitting.jl"),
     pages = [
         "Home" => "index.md",
+        "Editor setup" => "setup.md",
         "Walkthrough" => "walkthrough.md",
         "Examples" => [
             "Diverse examples" => "examples/examples.md",
