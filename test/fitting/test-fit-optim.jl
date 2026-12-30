@@ -51,5 +51,5 @@ prob = FittingProblem(model => dummy_data)
 result = fit(prob, BFGS(); stat = Cash())
 
 # both models should fit more or less the same
-@test sort(result.u) ≈ sort([19.047, 0.339, 12.207, 3.289]) atol = 1.0e-2
+@test sort(result.u) ≈ sort([19.054, 0.340, 12.217, 3.289]) atol = 1.0e-2
 @test sum(result.stats) ≈ 0.305 atol = 1.0e-2

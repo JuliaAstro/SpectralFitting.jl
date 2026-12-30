@@ -57,6 +57,7 @@ end
 end
 
 @testset "fitting" verbose = true begin
+    @time include("fitting/test-statistics.jl")
     @time include("fitting/test-fit-simple-dataset.jl")
     @time include("fitting/test-cache.jl")
     @time include("fitting/test-binding.jl")

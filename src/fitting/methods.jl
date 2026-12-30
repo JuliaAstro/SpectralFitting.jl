@@ -104,7 +104,7 @@ function fit(
         out = calculate_objective!(config, params)
         m = sum(1:model_count(config.prob)) do i
             dc = config.data_cache[i]
-            measure(fit_statistic(config), out[i], dc.objective, dc.variance)
+            measure(fit_statistic(config), dc.objective, out[i], dc.variance)
         end
         return m
     end
