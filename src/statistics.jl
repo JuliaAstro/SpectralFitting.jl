@@ -41,4 +41,81 @@ function measure(::Cash, S, ŷ, _) # ignores variance
     return 2 * sum(@.(ŷ - S + _xlogratio(S, ŷ)))
 end
 
-export ChiSquared, Cash, measure
+"""
+    abstract type AbstractBackgroundStatistic <: AbstractStatistic
+
+Statistics that use the observed background spectrum directly, instead of it
+being subtracted from the data. Datasets used with these statistics must have a
+background, and must not have had it subtracted.
+
+In all of these, the background in each bin is a nuisance parameter that is
+replaced by its maximum likelihood value for the given model, such that there are
+no additional parameters to fit.
+"""
+abstract type AbstractBackgroundStatistic <: AbstractStatistic end
+
+Base.broadcastable(s::AbstractBackgroundStatistic) = Ref(s)
+
+"""
+    WStat()
+
+The W-statistic, for Poisson distributed data with a Poisson distributed
+background (Wachter et al. 1979). This is what XSPEC uses for `cstat` when a
+background spectrum has been loaded.
+
+```math
+W = 2 \\sum_i
+    \\mu_i - S_i + S_i \\ln \\frac{S_i}{\\mu_i}
+    + b_i - B_i + B_i \\ln \\frac{B_i}{b_i},
+\\qquad \\mu_i = \\hat{y}_i + \\alpha b_i
+```
+
+where ``S_i`` and ``B_i`` are the observed source and background counts,
+``\\hat{y}_i`` are the source counts predicted by the model, ``b_i`` is the
+maximum likelihood background, and ``\\alpha`` scales the background observation
+to the source observation.
+
+!!! warning
+    The W-statistic is known to be biased when many bins have few or no
+    background counts. Consider grouping the data such that each bin has at
+    least a few background counts.
+
+See also [`Cash`](@ref).
+"""
+struct WStat <: AbstractBackgroundStatistic end
+
+statistic_symbol(::WStat) = "W-stat"
+
+# maximum likelihood estimate of the background counts, being the positive root of
+#   α(1 + α)b² + ((1 + α)ŷ - α(S + B))b - Bŷ = 0
+# written to avoid cancellation, and to be differentiable when B = 0
+function _profile_background(::WStat, S, ŷ, B, α)
+    a = α * (1 + α)
+    c = (1 + α) * ŷ - α * (S + B)
+    iszero(B) && return max(zero(c), -c / a)
+    d = sqrt(c^2 + 4 * a * B * ŷ)
+    return c > 0 ? 2 * B * ŷ / (c + d) : (d - c) / (2 * a)
+end
+
+_predicted_counts(s::WStat, S, ŷ, B, α) = ŷ + α * _profile_background(s, S, ŷ, B, α)
+
+function _wstat_bin(S, ŷ, B, α)
+    b = _profile_background(WStat(), S, ŷ, B, α)
+    μ = ŷ + α * b
+    return μ - S + _xlogratio(S, μ) + b - B + _xlogratio(B, b)
+end
+
+"""
+    measure(::WStat, S, ŷ, B, α)
+
+Measure the [`WStat`](@ref) for source counts `S`, model predicted source counts
+`ŷ`, background counts `B`, and background scaling `α`.
+"""
+function measure(s::WStat, S, ŷ, B, α)
+    # avoid errors in log
+    any(<(0), ŷ) && return Inf
+    (any(<(0), S) || any(<(0), B)) && return Inf
+    return 2 * sum(_wstat_bin.(S, ŷ, B, α))
+end
+
+export ChiSquared, Cash, WStat, measure

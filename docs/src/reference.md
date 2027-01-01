@@ -5,6 +5,9 @@
 ```@docs
 SpectralFitting.AbstractMultiDataset
 SpectralFitting.AbstractStatistic
+SpectralFitting.AbstractBackgroundStatistic
+SpectralFitting.Cash
+SpectralFitting.WStat
 SpectralFitting.ParameterTriple
 SpectralFitting.AbstractTableModel
 SpectralFitting.Constant

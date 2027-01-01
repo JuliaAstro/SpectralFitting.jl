@@ -41,12 +41,49 @@ function calculate_objective!(
     return @views objective_output[:, 1]
 end
 
-struct DatasetFittingCache{V}
+struct BackgroundFittingCache{V, S, T}
+    counts::V
+    variance::S
+    "Scales the background counts to the source observation."
+    scale::T
+end
+
+struct DatasetFittingCache{V, B <: Union{Nothing, BackgroundFittingCache}}
     model_domain::V
     objective_domain::V
     objective::V
     variance::V
     covariance::V
+    background::B
+end
+
+# only those statistics that use the background need to have it
+_make_background_cache(::AbstractStatistic, layout, dataset) = nothing
+_make_background_cache(::WStat, layout, dataset) = BackgroundFittingCache(
+    make_background(layout, dataset),
+    nothing,
+    background_scaling(dataset),
+)
+
+function _get_background(stat::AbstractBackgroundStatistic, cache::DatasetFittingCache)
+    if isnothing(cache.background)
+        error("No background in the fit: use `fit(...; stat = $(typeof(stat))())`.")
+    end
+    return cache.background
+end
+
+measure(stat::AbstractStatistic, cache::DatasetFittingCache, y) =
+    measure(stat, cache.objective, y, cache.variance)
+function measure(stat::WStat, cache::DatasetFittingCache, y)
+    bkg = _get_background(stat, cache)
+    return measure(stat, cache.objective, y, bkg.counts, bkg.scale)
+end
+
+# the total prediction for the objective, including any background
+_predicted_objective(::AbstractStatistic, cache::DatasetFittingCache, y) = y
+function _predicted_objective(stat::WStat, cache::DatasetFittingCache, y)
+    bkg = _get_background(stat, cache)
+    return _predicted_counts.(stat, cache.objective, y, bkg.counts, bkg.scale)
 end
 
 struct FittingConfig{
@@ -115,6 +152,7 @@ function FittingConfig(prob::FittingProblem; stat = ChiSquared())
             objective,
             objective_variance,
             inv.(objective_variance),
+            _make_background_cache(stat, layout, dataset),
         )
 
         transformer!!,
@@ -154,12 +192,7 @@ function measure_objective!(config::FittingConfig, u0, i::Int)
     all_parameters = update_free_parameters!(config.parameter_cache, u0)
 
     y = calculate_objective!(config, all_parameters, i)
-    return measure(
-        fit_statistic(config),
-        config.data_cache[i].objective,
-        y,
-        config.data_cache[i].variance,
-    )
+    return measure(fit_statistic(config), config.data_cache[i], y)
 end
 
 function calculate_objective!(config::FittingConfig, u0)

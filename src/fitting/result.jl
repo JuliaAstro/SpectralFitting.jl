@@ -165,7 +165,7 @@ end
 
 function measure(s::AbstractStatistic, slice::FitResultSlice, u = slice.u)
     ŷ = calculate_objective!(slice, u)
-    return measure(s, get_objective(slice), ŷ, get_objective_variance(slice))
+    return measure(s, _get_data_cache(slice), ŷ)
 end
 
 function measure(stat::AbstractStatistic, result::FitResult, args...; kwargs...)
@@ -176,7 +176,11 @@ update_model!(model::AbstractSpectralModel, result::FitResult) =
     update_model!(model, result[1])
 
 function residuals(slice::FitResultSlice)
-    y = calculate_objective!(slice, slice.u)
+    y = _predicted_objective(
+        fit_statistic(slice.parent.config),
+        _get_data_cache(slice),
+        calculate_objective!(slice, slice.u),
+    )
     obj, var = get_objective(slice), get_objective_variance(slice)
     return @. (obj - y) / sqrt(var)
 end

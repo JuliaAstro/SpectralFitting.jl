@@ -80,6 +80,29 @@ make_objective_variance(layout::AbstractDataLayout, dataset::AbstractDataset) =
     error("Layout $(layout) is not implemented for $(typeof(dataset))")
 
 """
+    make_background(layout::AbstractDataLayout, dataset::AbstractDataset)
+
+Returns the background observed in each bin of the objective, in the same units
+as [`make_objective`](@ref). The background is not scaled to the objective, see
+[`background_scaling`](@ref).
+
+Only needed for datasets that are used with an
+[`AbstractBackgroundStatistic`](@ref).
+"""
+make_background(layout::AbstractDataLayout, dataset::AbstractDataset) =
+    error("Background is not implemented for $(typeof(dataset))")
+
+"""
+    background_scaling(dataset::AbstractDataset)
+
+Returns the factor that scales the counts in the background to those expected
+from the background in the objective, accounting for differences in, for example,
+exposure time and extraction area.
+"""
+background_scaling(dataset::AbstractDataset) =
+    error("Background is not implemented for $(typeof(dataset))")
+
+"""
     make_model_domain(layout::AbstractDataLayout, dataset::AbstractDataset)
 
 Returns the array used as the domain for the modelling. This is paired with
@@ -220,7 +243,9 @@ function make_label(d::AbstractMultiDataset)
 end
 
 export AbstractDataset,
+    background_scaling,
     error_statistic,
+    make_background,
     make_domain_variance,
     make_label,
     make_model_domain,
