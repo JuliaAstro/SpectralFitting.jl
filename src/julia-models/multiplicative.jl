@@ -16,7 +16,11 @@ function PhotoelectricAbsorption(ηH::T) where {T}
     return PhotoelectricAbsorption{typeof(table), T}(table, ηH)
 end
 PhotoelectricAbsorption(; ηH = FitParam(1.0)) = PhotoelectricAbsorption(ηH)
-register_model_data(PhotoelectricAbsorption, "cross_sections_phabs_angr.jld")
+register_model_data(
+    PhotoelectricAbsorption,
+    "cross_sections_phabs_angr.jld";
+    sha256 = ["61564be219d69f2265839d387ae17ca0934845f9b70e604366a3ba1a456731a1"],
+)
 @inline @fastmath function invoke!(flux, energy, model::PhotoelectricAbsorption)
     let ηH = model.ηH, table = model.table
         E = @views energy[1:(end - 1)]

@@ -1,4 +1,5 @@
 import Libz
+import SHA
 
 const DEFAULT_DOWNLOAD_ROOT_URL::String = "https://www.star.bris.ac.uk/fergus/xspec/data/"
 const SPECTRAL_FITTING_STORAGE_PATH = joinpath(homedir(), ".julia", "spectral_fitting_data")
@@ -20,18 +21,23 @@ struct ModelDataInfo
     remote_path::String
     local_path::String
     compression::CompressionFormat
+    # SHA-256 of the remote file, i.e. before decompression, or `nothing` if unknown
+    sha256::Union{Nothing, String}
 
-    function ModelDataInfo(r::String, l::String, compression::CompressionFormat)
+    function ModelDataInfo(
+            r::String, l::String, compression::CompressionFormat;
+            sha256::Union{Nothing, String} = nothing,
+        )
         if compression != _NoCompression
             @assert _check_compression(r) != _NoCompression
             @assert _check_compression(l) == _NoCompression
         end
-        return new(r, l, compression)
+        return new(r, l, compression, sha256)
     end
 end
 
-ModelDataInfo(remote::AbstractString, local_path::AbstractString) =
-    ModelDataInfo(remote, local_path, _check_compression(remote))
+ModelDataInfo(remote::AbstractString, local_path::AbstractString; kwargs...) =
+    ModelDataInfo(remote, local_path, _check_compression(remote); kwargs...)
 
 const _model_to_data_map = Dict{Symbol, Vector{ModelDataInfo}}()
 const _model_available_memoize_cache = Dict{Symbol, Bool}()
@@ -79,6 +85,10 @@ relevant filenames to a lookup which
 [`SpectralFitting.download_model_data`](@ref) consults when invoked, and
 consequently model data is only downloaded when needed.
 
+The `sha256` keyword takes one SHA-256 checksum per file, in the same order as
+the files. Each file is checked against its checksum when it is downloaded. For
+compressed files, this is the checksum of the compressed file.
+
 !!! note
     It is good practice to use this method immediately after defining a new
     model with [`XSPECModels.@xspecmodel`](@ref) to register any required datafiles
@@ -91,11 +101,23 @@ consequently model data is only downloaded when needed.
 register_model_data(XS_Laor, "ari.mod")
 # by symbol
 register_model_data(:XS_KyrLine, "KBHline01.fits")
+# with a checksum
+register_model_data(
+    XS_Laor,
+    "ari.mod";
+    sha256 = ["f42edf9fb92ae43c..."],
+)
 ```
 """
-function register_model_data(s, filenames::String...; root = SPECTRAL_FITTING_STORAGE_PATH)
-    model_data = map(filenames) do fname
-        ModelDataInfo(fname, joinpath(root, _trim_compression_filename(fname)))
+function register_model_data(
+        s,
+        filenames::String...;
+        root = SPECTRAL_FITTING_STORAGE_PATH,
+        sha256 = nothing,
+    )
+    model_data = map(filenames, _checksum_per_file(sha256, filenames)) do fname, checksum
+        local_path = joinpath(root, _trim_compression_filename(fname))
+        ModelDataInfo(fname, local_path; sha256 = checksum)
     end
     return register_model_data(_translate_model_name(s), model_data...)
 end
@@ -103,9 +125,10 @@ function register_model_data(
         s,
         remote_and_local::Tuple{String, String}...;
         root = SPECTRAL_FITTING_STORAGE_PATH,
+        sha256 = nothing,
     )
-    model_data = map(remote_and_local) do entry
-        ModelDataInfo(entry[1], joinpath(root, entry[2]))
+    model_data = map(remote_and_local, _checksum_per_file(sha256, remote_and_local)) do entry, checksum
+        ModelDataInfo(entry[1], joinpath(root, entry[2]); sha256 = checksum)
     end
     return register_model_data(_translate_model_name(s), model_data...)
 end
@@ -116,6 +139,18 @@ function register_model_data(s::Symbol, model_data::ModelDataInfo...)
         _model_to_data_map[s] = collect(model_data)
     end
     return
+end
+
+_checksum_per_file(::Nothing, files) = map(_ -> nothing, files)
+function _checksum_per_file(checksums, files)
+    if length(checksums) != length(files)
+        throw(
+            ArgumentError(
+                "Need one checksum per file: got $(length(checksums)) for $(length(files)) file(s).",
+            ),
+        )
+    end
+    return checksums
 end
 
 _translate_model_name(s::Symbol) = s
@@ -174,7 +209,7 @@ function _download_from_archive(
         (_, _) -> nothing
     end
     Downloads.download(url, dest; progress = pg)
-    end_progress(io, bar)
+    progress && end_progress(io, bar)
     return
 end
 
@@ -185,6 +220,9 @@ end
 
 Downloads the model data for a model specified either by `model`, type `M`, or symbol `s`. Datafiles
 associated with a specific model may be registered using [`SpectralFitting.register_model_data`](@ref).
+If a checksum was registered for a file, the download is checked against it, and an error is thrown
+if they do not match.
+
 The download is currently unconfigurable, but permits slight control via a number of keyword arguments:
 
 - `progress::Bool = true`
@@ -222,16 +260,36 @@ function download_model_data(
 
         if !ispath(dest)
             mkdir_if_not_exists(dirname(dest))
-            _download_from_archive(src.remote_path, dest; kwargs...)
-            _infolog("$(src.local_path) downloaded")
-            if src.compression != _NoCompression
-                _inflate_data(src.compression, dest)
-                _infolog("$(src.local_path) decompressed")
+            # only move the file to `dest` once it is complete and verified, since
+            # anything that exists at `dest` is assumed to be good
+            partial = tempname(dirname(dest))
+            try
+                _download_from_archive(src.remote_path, partial; kwargs...)
+                _verify_checksum(src, partial)
+                _infolog("$(src.local_path) downloaded")
+                if src.compression != _NoCompression
+                    _inflate_data(src.compression, partial)
+                    _infolog("$(src.local_path) decompressed")
+                end
+                mv(partial, dest; force = true)
+            finally
+                rm(partial; force = true)
             end
         end
     end
     _infolog("All requisite model data for $s downloaded.")
     return nothing
+end
+
+function _verify_checksum(info::ModelDataInfo, path)
+    isnothing(info.sha256) && return
+    actual = bytes2hex(open(SHA.sha256, path))
+    if actual != info.sha256
+        error(
+            "Checksum mismatch for $(info.remote_path): expected SHA-256 $(info.sha256), got $(actual). The download may be corrupted, or the remote file may have changed.",
+        )
+    end
+    return
 end
 
 function _inflate_data(compression::CompressionFormat, dest)

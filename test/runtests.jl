@@ -54,6 +54,7 @@ end
     include("datasets/test-binning.jl")
     include("datasets/test-datasets.jl")
     include("io/test-remote-pathname-compression.jl")
+    include("io/test-model-data-checksum.jl")
 end
 
 @testset "fitting" verbose = true begin
