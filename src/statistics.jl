@@ -7,6 +7,11 @@ abstract type AbstractStatistic end
 statistic_symbol(s::AbstractStatistic) = Base.typename(typeof(s)).name
 reduced_statistic_symbol(s::AbstractStatistic) = statistic_symbol(s) * "_reduced"
 
+"""
+    ChiSquared()
+
+The ``\\chi^2`` statistic, for data with Gaussian uncertainties.
+"""
 struct ChiSquared <: AbstractStatistic end
 
 statistic_symbol(::ChiSquared) = "χ²"
@@ -80,7 +85,7 @@ to the source observation.
     background counts. Consider grouping the data such that each bin has at
     least a few background counts.
 
-See also [`Cash`](@ref).
+See also [`Cash`](@ref) and [`PGStat`](@ref).
 """
 struct WStat <: AbstractBackgroundStatistic end
 
@@ -118,4 +123,64 @@ function measure(s::WStat, S, ŷ, B, α)
     return 2 * sum(_wstat_bin.(S, ŷ, B, α))
 end
 
-export ChiSquared, Cash, WStat, measure
+"""
+    PGStat()
+
+The profile Gaussian statistic, for Poisson distributed data with a background
+that has Gaussian uncertainties. This is appropriate when the background is not
+itself a counting measurement, for example, when it has been estimated by a
+model.
+
+```math
+PG = 2 \\sum_i
+    \\mu_i - S_i + S_i \\ln \\frac{S_i}{\\mu_i}
+    + \\frac{(B_i - b_i)^2}{2 \\sigma_i^2},
+\\qquad \\mu_i = \\hat{y}_i + \\alpha b_i
+```
+
+where ``\\sigma_i`` is the uncertainty on the background ``B_i``, and all other
+symbols are as in [`WStat`](@ref).
+
+The maximum likelihood background ``b_i`` is permitted to be negative, as in
+XSPEC, but the total predicted counts ``\\mu_i`` are not.
+"""
+struct PGStat <: AbstractBackgroundStatistic end
+
+statistic_symbol(::PGStat) = "PG-stat"
+
+# maximum likelihood estimate of the total (source and background) counts, being
+# the positive root of
+#   μ² - (ŷ + β - s²)μ - S s² = 0
+# where β = αB and s = ασ are the background and its uncertainty, scaled to the
+# source observation
+function _profile_total(::PGStat, S, ŷ, β, s²)
+    p = ŷ + β - s²
+    (iszero(S) || iszero(s²)) && return max(zero(p), p)
+    d = sqrt(p^2 + 4 * S * s²)
+    return p < 0 ? 2 * S * s² / (d - p) : (p + d) / 2
+end
+
+_predicted_counts(s::PGStat, S, ŷ, B, σ², α) = _profile_total(s, S, ŷ, α * B, α^2 * σ²)
+
+function _pgstat_bin(S, ŷ, B, σ², α)
+    β, s² = α * B, α^2 * σ²
+    μ = _profile_total(PGStat(), S, ŷ, β, s²)
+    # without any uncertainty the background is known exactly
+    penalty = iszero(s²) ? zero(μ) : (ŷ + β - μ)^2 / (2 * s²)
+    return μ - S + _xlogratio(S, μ) + penalty
+end
+
+"""
+    measure(::PGStat, S, ŷ, B, σ², α)
+
+Measure the [`PGStat`](@ref) for source counts `S`, model predicted source counts
+`ŷ`, background counts `B` with variance `σ²`, and background scaling `α`.
+"""
+function measure(::PGStat, S, ŷ, B, σ², α)
+    # avoid errors in log
+    any(<(0), ŷ) && return Inf
+    any(<(0), S) && return Inf
+    return 2 * sum(_pgstat_bin.(S, ŷ, B, σ², α))
+end
+
+export ChiSquared, Cash, WStat, PGStat, measure

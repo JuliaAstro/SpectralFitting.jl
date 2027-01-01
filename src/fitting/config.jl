@@ -64,6 +64,11 @@ _make_background_cache(::WStat, layout, dataset) = BackgroundFittingCache(
     nothing,
     background_scaling(dataset),
 )
+_make_background_cache(::PGStat, layout, dataset) = BackgroundFittingCache(
+    make_background(layout, dataset),
+    make_background_variance(layout, dataset),
+    background_scaling(dataset),
+)
 
 function _get_background(stat::AbstractBackgroundStatistic, cache::DatasetFittingCache)
     if isnothing(cache.background)
@@ -78,12 +83,22 @@ function measure(stat::WStat, cache::DatasetFittingCache, y)
     bkg = _get_background(stat, cache)
     return measure(stat, cache.objective, y, bkg.counts, bkg.scale)
 end
+function measure(stat::PGStat, cache::DatasetFittingCache, y)
+    bkg = _get_background(stat, cache)
+    return measure(stat, cache.objective, y, bkg.counts, bkg.variance, bkg.scale)
+end
 
 # the total prediction for the objective, including any background
 _predicted_objective(::AbstractStatistic, cache::DatasetFittingCache, y) = y
 function _predicted_objective(stat::WStat, cache::DatasetFittingCache, y)
     bkg = _get_background(stat, cache)
     return _predicted_counts.(stat, cache.objective, y, bkg.counts, bkg.scale)
+end
+function _predicted_objective(stat::PGStat, cache::DatasetFittingCache, y)
+    bkg = _get_background(stat, cache)
+    return _predicted_counts.(
+        stat, cache.objective, y, bkg.counts, bkg.variance, bkg.scale,
+    )
 end
 
 struct FittingConfig{

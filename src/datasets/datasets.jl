@@ -93,6 +93,14 @@ make_background(layout::AbstractDataLayout, dataset::AbstractDataset) =
     error("Background is not implemented for $(typeof(dataset))")
 
 """
+    make_background_variance(layout::AbstractDataLayout, dataset::AbstractDataset)
+
+Returns the variance of each element of [`make_background`](@ref).
+"""
+make_background_variance(layout::AbstractDataLayout, dataset::AbstractDataset) =
+    error("Background is not implemented for $(typeof(dataset))")
+
+"""
     background_scaling(dataset::AbstractDataset)
 
 Returns the factor that scales the counts in the background to those expected
@@ -246,6 +254,7 @@ export AbstractDataset,
     background_scaling,
     error_statistic,
     make_background,
+    make_background_variance,
     make_domain_variance,
     make_label,
     make_model_domain,

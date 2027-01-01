@@ -208,6 +208,15 @@ function make_background(layout::AbstractDataLayout, dataset::SpectralData)
     return _objective_to_units(dataset, bkg.data, support_units(layout), bkg)
 end
 
+function make_background_variance(layout::AbstractDataLayout, dataset::SpectralData)
+    bkg = _get_background(dataset)
+    if isnothing(bkg.errors)
+        error("Background spectrum has no errors.")
+    end
+    # convert the units before squaring
+    return _objective_to_units(dataset, bkg.errors, support_units(layout), bkg) .^ 2
+end
+
 function background_scaling(dataset::SpectralData)
     spec, bkg = dataset.spectrum, _get_background(dataset)
     return (spec.exposure_time / bkg.exposure_time) *

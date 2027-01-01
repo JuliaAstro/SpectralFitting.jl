@@ -155,3 +155,88 @@ end
     result = fit(prob, BFGS(); stat = Cash())
     @test_throws "No background in the fit" measure(WStat(), result)
 end
+
+# as written in the XSPEC manual (Appendix B)
+function xspec_pgstat(S, m, B, σ, ts, tb)
+    if S == 0
+        return 2 * (ts * m + B * (ts / tb) - σ^2 * (ts / tb)^2 / 2)
+    end
+    c = ts * σ^2 - tb * B + tb^2 * m
+    d = sqrt(c^2 - 4 * tb^2 * (ts * σ^2 * m - S * σ^2 - tb * B * m))
+    f = (d - c) / (2 * tb^2)
+    return 2 * (
+        ts * (m + f) - S * log(ts * m + ts * f) + (B - tb * f)^2 / (2 * σ^2) -
+            S * (1 - log(S))
+    )
+end
+
+@testset "pgstat" begin
+    ts, tb = 3.0, 7.5
+    α = ts / tb
+    for S in (0.0, 1.0, 4.0, 250.0), B in (0.0, 1.0, 12.0, 300.0), σ in (0.5, 4.0, 20.0),
+            m in (0.01, 0.7, 5.0, 90.0)
+
+        ŷ = ts * m
+        pg = measure(PGStat(), [S], [ŷ], [B], [σ^2], α)
+        μ = SpectralFitting._profile_total(PGStat(), S, ŷ, α * B, (α * σ)^2)
+        @test μ >= 0
+        # for empty bins XSPEC allows the total predicted counts to be negative
+        if S > 0 || μ > 0
+            @test pg ≈ xspec_pgstat(S, m, B, σ, ts, tb) atol = 1.0e-7 rtol = 1.0e-7
+        end
+
+        # is the profiled background really the most likely one?
+        joint(μ) = measure(Cash(), [S], [μ], nothing) + ((B - (μ - ŷ) / α) / σ)^2
+        @test pg <= minimum(joint, range(0.0, 2 * (S + ŷ + α * B) + 1, 10_001)) + 1.0e-9
+        @test pg ≈ joint(μ) atol = 1.0e-9
+
+        # derivative at fixed background, except on the μ = 0 boundary
+        if μ > 0
+            dpg = ForwardDiff.derivative(y -> measure(PGStat(), [S], [y], [B], [σ^2], α), ŷ)
+            @test dpg ≈ 2 * (1 - S / μ) atol = 1.0e-6
+        end
+    end
+
+    S, ŷ, B, σ² = [0.0, 3.0, 9.0], [0.5, 2.0, 4.0], [2.0, 0.0, 6.0], [2.0, 1.0, 6.0]
+    @test isfinite(measure(PGStat(), S, zeros(3), B, σ², α))
+    @test measure(PGStat(), S, -ŷ, B, σ², α) == Inf
+    @test_throws DimensionMismatch measure(PGStat(), S, ŷ, B[1:2], σ²[1:2], α)
+
+    # with no uncertainty, the same as Cash with the background added
+    @test measure(PGStat(), S, ŷ, B, zeros(3), α) ≈ measure(Cash(), S, ŷ .+ α .* B, nothing)
+
+    # when there are many counts, tends to W-stat
+    @test measure(PGStat(), [1.0e6], [8.0e5], [5.0e5], [5.0e5], α) ≈
+        measure(WStat(), [1.0e6], [8.0e5], [5.0e5], α) rtol = 1.0e-2
+end
+
+@testset "pgstat-fit" begin
+    energy = collect(range(1.0, 10.0, 41))
+    truth = PowerLaw(K = FitParam(60.0), a = FitParam(1.5))
+    src = 2.0 .* invokemodel(energy, truth)
+    bkg = collect(range(80.0, 40.0, 40))
+    errors = collect(range(4.0, 6.0, 40))
+
+    data = make_background_dataset(src .+ 0.1 .* bkg, bkg, energy; errors = errors)
+    model = PowerLaw(K = FitParam(50.0), a = FitParam(2.0))
+    prob = FittingProblem(model => data)
+    @inferred SpectralFitting._unpack_config(prob; stat = PGStat())
+
+    result = fit(prob, BFGS(); stat = PGStat())
+    @test result.u ≈ [60.0, 1.5] rtol = 1.0e-3
+    @test measure(PGStat(), result) ≈ result.stats[1]
+    @test SpectralFitting.residuals(result[1]) ≈ zeros(40) atol = 1.0e-1
+
+    # the variance must be the same irrespective of the units of the dataset
+    normed = make_background_dataset(src .+ 0.1 .* bkg, bkg, energy; errors = copy(errors))
+    set_units!(normed, u"counts / (s * keV)")
+    layout = SpectralFitting.ContiguouslyBinned(preferred_units(normed, PGStat()))
+    @test make_background(layout, normed) ≈ bkg
+    @test make_background_variance(layout, normed) ≈ errors .^ 2
+    result = fit(FittingProblem(model => normed), BFGS(); stat = PGStat())
+    @test result.u ≈ [60.0, 1.5] rtol = 1.0e-3
+
+    # must have errors on the background
+    no_errors = make_background_dataset(src .+ 0.1 .* bkg, bkg, energy)
+    @test_throws "no errors" fit(FittingProblem(model => no_errors), BFGS(); stat = PGStat())
+end
