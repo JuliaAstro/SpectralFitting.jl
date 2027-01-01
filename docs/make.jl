@@ -22,6 +22,7 @@ makedocs(
         ],
         "Fitting" => [
             "parameters.md",
+            "statistics.md",
             # "fitting.md",
         ],
         "Models" => [

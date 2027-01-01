@@ -168,10 +168,15 @@ end
 
 supports(::Type{<:SpectralData}) = (ContiguouslyBinned(),)
 
-function _objective_to_units(dataset::SpectralData, obj, units)
+function _objective_to_units(
+        dataset::SpectralData,
+        obj,
+        units,
+        spectrum = dataset.spectrum,
+    )
     adj = if !isnothing(units)
         alt = copy(obj)
-        adjust_to_units!(dataset, dataset.spectrum, alt, units)
+        adjust_to_units!(dataset, spectrum, alt, units)
         alt
     else
         obj
@@ -187,6 +192,36 @@ end
 function make_objective_variance(layout::AbstractDataLayout, dataset::SpectralData)
     var = make_objective_variance(layout, dataset.spectrum)
     return _objective_to_units(dataset, var, support_units(layout))
+end
+
+function _get_background(dataset::SpectralData)
+    if !has_background(dataset)
+        error(
+            "Dataset has no background, or it has already been subtracted. Use a statistic that does not need the background, such as `Cash` or `ChiSquared`.",
+        )
+    end
+    return dataset.background
+end
+
+function make_background(layout::AbstractDataLayout, dataset::SpectralData)
+    bkg = _get_background(dataset)
+    return _objective_to_units(dataset, bkg.data, support_units(layout), bkg)
+end
+
+function make_background_variance(layout::AbstractDataLayout, dataset::SpectralData)
+    bkg = _get_background(dataset)
+    if isnothing(bkg.errors)
+        error("Background spectrum has no errors.")
+    end
+    # convert the units before squaring
+    return _objective_to_units(dataset, bkg.errors, support_units(layout), bkg) .^ 2
+end
+
+function background_scaling(dataset::SpectralData)
+    spec, bkg = dataset.spectrum, _get_background(dataset)
+    return (spec.exposure_time / bkg.exposure_time) *
+        (spec.background_scale / bkg.background_scale) *
+        (spec.area_scale / bkg.area_scale)
 end
 
 make_model_domain(::ContiguouslyBinned, dataset::SpectralData) = dataset.domain
@@ -339,6 +374,7 @@ error_statistic(data::SpectralData) = error_statistic(data.spectrum)
 preferred_units(::Type{<:SpectralData}, ::AbstractStatistic) = nothing
 preferred_units(::Type{<:SpectralData}, ::ChiSquared) = u"counts / (s * keV)"
 preferred_units(::Type{<:SpectralData}, ::Cash) = u"counts"
+preferred_units(::Type{<:SpectralData}, ::AbstractBackgroundStatistic) = u"counts"
 
 _as_unit(::Unitful.FreeUnits{U}) where {U} = first(U)
 
